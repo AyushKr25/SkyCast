@@ -1,5 +1,6 @@
 [build]
-  publish = "."
+  command = "node tools/stage.mjs"
+  publish = "dist"
 
 [[headers]]
   for = "/*"
@@ -7,13 +8,4 @@
     X-Frame-Options = "DENY"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"
-
-[[headers]]
-  for = "/style.css"
-  [headers.values]
-    Cache-Control = "public, max-age=86400"
-
-[[headers]]
-  for = "/script.js"
-  [headers.values]
-    Cache-Control = "public, max-age=86400"
+    Cache-Control = "public, max-age=0, must-revalidate"

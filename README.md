@@ -1,87 +1,47 @@
-<div align="center">
+# SkyCast
 
-# 🌤️ SkyCast — Real-Time Weather Dashboard
+[Open SkyCast](https://skycast20.netlify.app/)
 
-**A beautiful, glassmorphic weather dashboard with live conditions, hourly & 7-day forecasts, air quality, sun & moon tracking — powered entirely by free Open-Meteo APIs. No API keys required.**
+SkyCast shows the weather for a city, the next 24 hours and a seven-day outlook. It also includes a map, daylight and moon information, air quality and weather advisories.
 
-**🔗 Live demo: [skycast20.netlify.app](https://skycast20.netlify.app/)**
+## Using SkyCast
 
-</div>
+Search for a city or use the location button in the search field. On first visit SkyCast opens New Delhi. It remembers the last successful location, temperature units and appearance in this browser. Choosing the location button shares coordinates with the weather, air quality and reverse geocoding providers. Opening Maps loads OpenStreetMap for the selected coordinates.
 
----
+- **Overview** shows the latest estimate, local model timestamp, daily high and low, wind, humidity, visibility, UV and US AQI. The illustrated landscape reflects the weather and time of day. It is not a depiction of local terrain.
+- **Forecast** shows hourly temperature, humidity, visibility or wind, with the chance of precipitation for the hour ending at each forecast time. Daily details include peak hourly probability, total precipitation and maximum wind.
+- **Maps** shows the selected point, local time zone, UTC offset and weather model elevation.
+- **Air quality** reports the US and European indices and six pollutant concentrations. [AirNow](https://www.airnow.gov/aqi/aqi-basics/) explains the US categories.
+- **Alerts** lists conditions flagged by SkyCast's own thresholds. Consult local weather services for official warnings.
+- **Settings** switches units and appearance. Auto follows daylight in the selected city.
 
-## ✨ Features
+## Data and limitations
 
-| | |
-|---|---|
-| 🌡️ **Real-time weather** | Live temperature, feels-like, humidity, wind, pressure, dew point, visibility & cloud cover |
-| 🕐 **Hourly forecast** | Next 24 hours with icons, temperatures & rain probability |
-| 📅 **7-day forecast** | Daily highs/lows with expandable details (rain total, wind, precipitation chance) |
-| 🍃 **Air Quality page** | US + European AQI with color-coded scale and PM2.5, PM10, O₃, NO₂, SO₂ & CO readings |
-| 🌙 **Sun & Moon** | Animated sun-arc showing the day's progress, plus moon phase & illumination |
-| 🧭 **Wind compass** | Live wind direction on an animated compass, with gusts |
-| 🔔 **Smart alerts** | Auto-derived advisories for storms, heavy rain, heat, frost, high UV & poor air |
-| 🗺️ **Maps page** | Full OpenStreetMap view with coordinates, timezone & elevation details |
-| 🔍 **City search** | Instant autocomplete search across 100,000+ places worldwide |
-| 📍 **Geolocation** | One-tap "Use My Location" with reverse geocoding |
-| 🌗 **°C / °F toggle** | Switch units instantly — preference is remembered |
-| 🌞 **Day & night mode** | Auto theme that follows sunrise/sunset at your location, or manual light/dark |
-| 🎨 **Dynamic hero scenes** | Animated rain, snow, thunder & sky backdrops that match live conditions |
-| 📱 **Fully responsive** | Desktop sidebar → mobile bottom bar, works on every screen size |
+[Open-Meteo](https://open-meteo.com/en/docs) supplies model estimates. They can differ from observations at a nearby station. The app checks for updates every ten minutes while visible and on return to the tab. It uses the provider's current reading for “Now” and formats subsequent timestamps in the location's time zone. Daily summaries use the provider's day boundaries. A dash indicates missing data or a measure that doesn't apply.
 
-## 🖥️ Pages
+Air quality comes from the [Copernicus Atmosphere Monitoring Service](https://atmosphere.copernicus.eu/) via [Open-Meteo Air Quality](https://open-meteo.com/en/docs/air-quality-api). Local readings may differ from regional model estimates. The moon phase is a synodic-month approximation.
 
-Every sidebar item opens its **own dedicated page**:
+Place search uses [Open-Meteo Geocoding](https://open-meteo.com/en/docs/geocoding-api). [BigDataCloud](https://www.bigdatacloud.com/) provides reverse geocoding and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) provide the map.
 
-- **Home** — current conditions hero, wind compass, humidity & visibility trends, UV index, live conditions
-- **Forecast** — 24-hour forecast and 7-day outlook with Sun & Moon details
-- **Maps** — interactive OpenStreetMap of the selected location
-- **Air Quality** — AQI scale, all six pollutants and health guidance
-- **Alerts** — active weather advisories derived from live data
-- **Settings** — units and appearance
+## Development
 
-## 🛠️ Tech Stack
+Serve the repository over HTTP. Browser modules require a server, and geolocation requires localhost or HTTPS.
 
-- **HTML5 + CSS3 + Vanilla JavaScript** — zero frameworks, zero build step
-- **[Open-Meteo](https://open-meteo.com)** — weather forecast, geocoding & air-quality APIs (free, no key)
-- **[BigDataCloud](https://bigdatacloud.com)** — free client-side reverse geocoding
-- **[OpenStreetMap](https://openstreetmap.org)** — embedded location maps
-
-## 🚀 Run Locally
-
-```bash
-# any static server works — for example:
-python -m http.server 5500
-# or
-npx serve .
+```sh
+python -m http.server 5500 --bind 127.0.0.1
 ```
 
-Then open **http://localhost:5500** in your browser.
+Open [localhost:5500](http://localhost:5500). No runtime dependencies or API keys are required.
 
-> Geolocation requires HTTPS or localhost — both are fine for local dev.
+Use a recent Node.js release for the checks and Netlify packaging.
 
-## 📁 Project Structure
-
-```
-.
-├── index.html      # Markup — sidebar, pages (Home / Forecast / Maps / Air / Alerts / Settings)
-├── style.css       # Glassmorphism UI, day & night themes, animated weather scenes
-├── script.js       # Data fetching, page routing, rendering, alerts, search, geolocation
-├── netlify.toml    # Netlify deploy config
-└── .gitignore
+```sh
+npm test
+npm run build
 ```
 
-## 📊 Data Sources
+The build copies the public files to `dist/`. Netlify uses the settings in `netlify.toml`. The existing Netlify site uses manual deployments. A GitHub push alone does not publish an update.
 
-- **Weather & forecast:** Open-Meteo Forecast API (Best Match model)
-- **Air quality:** Open-Meteo Air Quality API (CAMS data, US + European AQI)
-- **Place search:** Open-Meteo Geocoding API
-- **Moon phase:** computed client-side (synodic month algorithm)
+## Assets
 
-Live data auto-refreshes every 10 minutes.
-
----
-
-<div align="center">
-Made with ☕ and vanilla JS · Data by <a href="https://open-meteo.com">Open-Meteo</a>
-</div>
+The landscape is drawn locally on canvas. The [DM Sans license](assets/dm-sans-LICENSE.txt) and [Lucide license](assets/lucide-LICENSE.txt) accompany the bundled font and interface icons.

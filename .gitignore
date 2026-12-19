@@ -20,3 +20,4 @@ desktop.ini
 
 # Node (not used at runtime)
 node_modules/
+dist/

@@ -1,781 +1,523 @@
-/* ============================================================
-   SkyCast — Real-Time Weather Dashboard
-   Data: Open-Meteo (weather, geocoding, air quality)
-   ============================================================ */
+import {
+  DEFAULT_PLACE, validPlace, dataURL, forecast, condition, units, advisories,
+  uvLevel, airLevel, direction, daylight, moon, fixed, percent, valid, missing
+} from './weather.js'
+import { paint } from './scene.js'
 
-const WEATHER_API = "https://api.open-meteo.com/v1/forecast";
-const AIR_API = "https://air-quality-api.open-meteo.com/v1/air-quality";
-const GEO_API = "https://geocoding-api.open-meteo.com/v1/search";
-const REVERSE_API = "https://api.bigdatacloud.net/data/reverse-geocode-client";
+const $ = id => document.getElementById(id)
+const all = selector => document.querySelectorAll(selector)
+const icon = name => `<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#${name}"/></svg>`
+const escape = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+  .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
+const placeLabel = p => [...new Set([p.name, p.admin1, p.country].filter(Boolean))].join(', ')
+const formatTime = () => Math.floor(Date.now() / 1000)
+const refreshInterval = 600
 
-const DEFAULT_PLACE = {
-  name: "New Delhi",
-  admin1: "Delhi",
-  country: "India",
-  latitude: 28.6139,
-  longitude: 77.209
-};
-
-const state = {
-  unit: localStorage.getItem("skycastUnit") || "C",
-  theme: localStorage.getItem("skycastTheme") || "auto",
-  location: null,
-  weather: null,
-  air: null,
-  hourlyExpanded: true,
-  dailyExpanded: false,
-  isLoading: false,
-  refreshTimer: null,
-  alerts: []
-};
-
-const $ = (id) => document.getElementById(id);
-
-/* ---------- WMO weather codes: icon, label, hero scene, tip ---------- */
-const weatherCodes = {
-  0:  ["☀️", "Clear Sky", "clear", "Perfect weather — a great time to be outdoors."],
-  1:  ["🌤️", "Mainly Clear", "clear", "Mostly sunny skies ahead. Enjoy the day!"],
-  2:  ["⛅", "Partly Cloudy", "clouds", "A mix of sun and clouds — pleasant conditions."],
-  3:  ["☁️", "Overcast", "clouds", "Grey skies all around. A cozy indoor day."],
-  45: ["🌫️", "Fog", "fog", "Low visibility — drive slow and keep headlights on."],
-  48: ["🌫️", "Rime Fog", "fog", "Freezing fog possible — watch for icy surfaces."],
-  51: ["🌦️", "Light Drizzle", "rain", "A light drizzle — a compact umbrella will do."],
-  53: ["🌦️", "Moderate Drizzle", "rain", "Steady drizzle — keep your hood up."],
-  55: ["🌧️", "Dense Drizzle", "rain", "Heavy drizzle — waterproofs are your friend."],
-  56: ["🌧️", "Freezing Drizzle", "rain", "Icy drizzle — surfaces may be slippery."],
-  57: ["🌧️", "Dense Freezing Drizzle", "rain", "Freezing drizzle — take care on the roads."],
-  61: ["🌦️", "Slight Rain", "rain", "Light rain expected — grab an umbrella."],
-  63: ["🌧️", "Moderate Rain", "rain", "Steady rain — carry an umbrella and wear boots."],
-  65: ["🌧️", "Heavy Rain", "rain", "Heavy rain — stay safe, carry an umbrella and avoid waterlogged areas."],
-  66: ["🌧️", "Freezing Rain", "snow", "Freezing rain — icy conditions likely."],
-  67: ["🌨️", "Heavy Freezing Rain", "snow", "Heavy freezing rain — travel only if necessary."],
-  71: ["🌨️", "Slight Snow", "snow", "Light snowfall — dress in warm layers."],
-  73: ["🌨️", "Moderate Snow", "snow", "Snow is piling up — bundle up and drive carefully."],
-  75: ["❄️", "Heavy Snow", "snow", "Heavy snow — expect disruptions and stay warm."],
-  77: ["🌨️", "Snow Grains", "snow", "Tiny ice grains falling — slippery patches possible."],
-  80: ["🌦️", "Light Showers", "rain", "Passing showers — keep an umbrella handy."],
-  81: ["🌧️", "Moderate Showers", "rain", "Frequent showers — plan indoor breaks."],
-  82: ["⛈️", "Violent Showers", "rain", "Intense showers — avoid low-lying areas."],
-  85: ["🌨️", "Slight Snow Showers", "snow", "Brief snow showers — keep warm."],
-  86: ["🌨️", "Heavy Snow Showers", "snow", "Heavy snow bursts — visibility may drop."],
-  95: ["⛈️", "Thunderstorm", "thunder", "Thunderstorms nearby — stay indoors and unplug devices."],
-  96: ["⛈️", "Thunderstorm with Hail", "thunder", "Hail and lightning — seek shelter immediately."],
-  99: ["⛈️", "Severe Thunderstorm with Hail", "thunder", "Severe storm with hail — stay inside until it passes."]
-};
-
-function weatherInfo(code, isDay = true) {
-  const base = weatherCodes[code] || ["🌡️", "Unknown", "clouds", "Conditions are being monitored."];
-  let [icon, label, scene, tip] = base;
-  if (scene === "clear") scene += isDay ? "-day" : "-night";
-  if (!isDay) {
-    if (code === 0 || code === 1) icon = "🌙";
-    else if (code === 2) icon = "☁️";
-  }
-  return { icon, label, scene, tip };
+function read(key, fallback) {
+  try { return localStorage.getItem('skycast' + key) || fallback } catch { return fallback }
 }
-
-/* ---------- unit helpers ---------- */
-const cToF = (c) => (Number(c) * 9) / 5 + 32;
-const kmhToMph = (k) => Number(k) * 0.621371;
-const mToMiles = (m) => Number(m) / 1609.344;
-const isNum = (v) => v !== null && v !== undefined && !Number.isNaN(Number(v));
-
-function formatTemp(value, decimals = 0) {
-  if (!isNum(value)) return "—";
-  return (state.unit === "C" ? Number(value) : cToF(value)).toFixed(decimals);
+function save(key, value) {
+  try { localStorage.setItem('skycast' + key, value) } catch { /* Storage is optional. */ }
 }
-
-function formatWind(value) {
-  if (!isNum(value)) return "—";
-  const n = state.unit === "C" ? Number(value) : kmhToMph(value);
-  return `${Math.round(n)} ${state.unit === "C" ? "km/h" : "mph"}`;
-}
-
-function formatVisibility(value) {
-  if (!isNum(value)) return "—";
-  return state.unit === "C"
-    ? `${(Number(value) / 1000).toFixed(1)} km`
-    : `${mToMiles(value).toFixed(1)} mi`;
-}
-
-function dirLabel(deg) {
-  if (!isNum(deg)) return "—";
-  const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
-  return dirs[Math.round(Number(deg) / 45) % 8];
-}
-
-function uvLabel(uv) {
-  const n = Number(uv);
-  if (!isNum(uv)) return "—";
-  if (n < 3) return "Low";
-  if (n < 6) return "Moderate";
-  if (n < 8) return "High";
-  if (n < 11) return "Very High";
-  return "Extreme";
-}
-
-function aqiLabel(aqi) {
-  const n = Number(aqi);
-  if (!isNum(aqi)) return { label: "—", cls: "" };
-  if (n <= 50) return { label: "Good", cls: "" };
-  if (n <= 100) return { label: "Moderate", cls: "warn" };
-  if (n <= 150) return { label: "Unhealthy (SG)", cls: "warn" };
-  if (n <= 200) return { label: "Unhealthy", cls: "bad" };
-  if (n <= 300) return { label: "Very Unhealthy", cls: "bad" };
-  return { label: "Hazardous", cls: "bad" };
-}
-
-const AQI_DESC = {
-  "": "Air quality is satisfactory — little or no health risk.",
-  warn: "Acceptable air quality, though sensitive groups should take it easy outdoors.",
-  bad: "Unhealthy air — limit prolonged outdoor exertion if possible."
-};
-
-/* ---------- time helpers (Open-Meteo returns local ISO strings) ---------- */
-function timeParts(iso) {
-  const m = String(iso || "").match(/T(\d{2}):(\d{2})/);
-  return m ? { h: Number(m[1]), m: Number(m[2]) } : null;
-}
-
-function fmtTime(iso) {
-  const p = timeParts(iso);
-  if (!p) return "—";
-  const suffix = p.h >= 12 ? "PM" : "AM";
-  return `${p.h % 12 || 12}:${String(p.m).padStart(2, "0")} ${suffix}`;
-}
-
-function fmtHour(iso) {
-  const p = timeParts(iso);
-  if (!p) return "—";
-  const suffix = p.h >= 12 ? "PM" : "AM";
-  return `${p.h % 12 || 12} ${suffix}`;
-}
-
-function fmtDate(iso) {
-  if (!iso) return "—";
-  const d = new Date(`${String(iso).slice(0, 10)}T12:00:00`);
-  return new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "short", year: "numeric" }).format(d);
-}
-
-function fmtDay(iso) {
-  if (!iso) return "—";
-  const d = new Date(`${String(iso).slice(0, 10)}T12:00:00`);
-  return new Intl.DateTimeFormat("en-GB", { weekday: "short" }).format(d);
-}
-
-function fmtUTCOffset(seconds) {
-  const mins = Math.round(Number(seconds || 0) / 60);
-  const sign = mins >= 0 ? "+" : "-";
-  const abs = Math.abs(mins);
-  return `UTC${sign}${Math.floor(abs / 60)}:${String(abs % 60).padStart(2, "0")}`;
-}
-
-/* ---------- moon phase (computed astronomically) ---------- */
-function moonInfo(date) {
-  const synodic = 29.530588853;
-  const knownNewMoon = Date.UTC(2000, 0, 6, 18, 14);
-  let phase = ((date.getTime() - knownNewMoon) / 86400000 % synodic) / synodic;
-  if (phase < 0) phase += 1;
-  const illum = Math.round(((1 - Math.cos(2 * Math.PI * phase)) / 2) * 100);
-  const icons = ["🌑", "🌒", "🌓", "🌔", "🌕", "🌖", "🌗", "🌘"];
-  const names = ["New Moon", "Waxing Crescent", "First Quarter", "Waxing Gibbous",
-                 "Full Moon", "Waning Gibbous", "Last Quarter", "Waning Crescent"];
-  const bucket = Math.round(phase * 8) % 8;
-  return { icon: icons[bucket], name: names[bucket], illum };
-}
-
-/* ---------- fetch ---------- */
-async function fetchJSON(url) {
-  const res = await fetch(url, { cache: "no-store" });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = await res.json();
-  if (data.error) throw new Error(data.reason || "API error");
-  return data;
-}
-
-function buildWeatherURL(lat, lon) {
-  const params = new URLSearchParams({
-    latitude: lat,
-    longitude: lon,
-    current: [
-      "temperature_2m", "relative_humidity_2m", "dew_point_2m",
-      "apparent_temperature", "is_day", "precipitation", "weather_code",
-      "cloud_cover", "pressure_msl", "wind_speed_10m",
-      "wind_direction_10m", "wind_gusts_10m", "visibility", "uv_index"
-    ].join(","),
-    hourly: [
-      "temperature_2m", "weather_code", "precipitation_probability",
-      "precipitation", "relative_humidity_2m", "visibility",
-      "wind_speed_10m", "is_day", "uv_index"
-    ].join(","),
-    daily: [
-      "weather_code", "temperature_2m_max", "temperature_2m_min",
-      "sunrise", "sunset", "uv_index_max", "precipitation_probability_max",
-      "precipitation_sum", "wind_speed_10m_max", "wind_gusts_10m_max"
-    ].join(","),
-    forecast_days: 7,
-    timezone: "auto"
-  });
-  return `${WEATHER_API}?${params}`;
-}
-
-function buildAirURL(lat, lon) {
-  const params = new URLSearchParams({
-    latitude: lat,
-    longitude: lon,
-    current: [
-      "us_aqi", "european_aqi", "pm2_5", "pm10",
-      "ozone", "nitrogen_dioxide", "sulphur_dioxide", "carbon_monoxide"
-    ].join(","),
-    timezone: "auto"
-  });
-  return `${AIR_API}?${params}`;
-}
-
-/* ---------- toast ---------- */
-let toastTimer;
-function showToast(msg) {
-  const el = $("toast");
-  el.textContent = msg;
-  el.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 2800);
-}
-
-/* ---------- main load ---------- */
-async function loadWeather(location, options = {}) {
-  const { silent = false } = options;
-  localStorage.setItem("skycastPlace", JSON.stringify(location));
-  state.isLoading = true;
-  if (!silent) $("locationName").textContent = "Loading…";
-
+function storedPlace() {
   try {
-    const [weather, air] = await Promise.all([
-      fetchJSON(buildWeatherURL(location.latitude, location.longitude)),
-      fetchJSON(buildAirURL(location.latitude, location.longitude)).catch(() => null)
-    ]);
+    const p = JSON.parse(read('Place', 'null'))
+    if (validPlace(p)) return p
+  } catch { /* Ignore corrupt settings. */ }
+  return DEFAULT_PLACE
+}
 
-    state.location = location;
-    state.weather = weather;
-    state.air = air;
+let unit = read('Unit') === 'F' ? 'F' : 'C'
+let theme = read('Theme', 'auto')
+if (!['auto', 'dark', 'light'].includes(theme)) theme = 'auto'
+let u = units(unit)
+let place, weather, air, checked, failed, page, airPending
+let request, requestId = 0, locating = false, lastAttempt = 0
+const chart = $('chart')
 
-    deriveAlerts();
-    renderAll();
+function applySettings() {
+  const dark = theme === 'dark' || (theme === 'auto' && weather?.now.is_day === 0)
+  document.documentElement.classList.toggle('dark', dark)
+  document.querySelector('meta[name="theme-color"]').content = dark ? '#141d20' : '#f5f6f3'
+  all('[data-theme]').forEach(b => b.setAttribute('aria-pressed', b.dataset.theme === theme))
+  all('[data-unit]').forEach(b => b.setAttribute('aria-pressed', b.dataset.unit === unit))
+}
 
-    if (!silent) showToast(`Weather updated for ${location.name}`);
-  } catch (err) {
-    console.error(err);
-    showToast("Could not load weather. Check your connection and retry.");
-    if (!state.weather && !silent) $("locationName").textContent = "Weather unavailable";
+function route() {
+  const hash = location.hash.slice(1)
+  page = ['forecast', 'maps', 'air', 'alerts', 'settings'].includes(hash) ? hash : 'home'
+  for (const link of all('.bar a[href^="#"]')) {
+    if (link.hash === '#' + page) link.setAttribute('aria-current', 'page')
+    else link.removeAttribute('aria-current')
+  }
+  for (const section of all('main > section')) {
+    const visible = section.id === page || (section.id === 'outlook' && ['home', 'forecast'].includes(page))
+      || (section.id === 'conditions' && page === 'home')
+    section.hidden = !visible || (!weather && page !== 'settings')
+  }
+  $('placeBar').hidden = !weather || page === 'home'
+  $('detailsLink').hidden = page === 'forecast'
+  $('outlook').classList.toggle('full', page === 'forecast')
+  if (weather && page === 'maps') renderMap()
+  if (weather && page === 'home') paint($('land'), weather)
+  window.scrollTo(0, 0)
+}
+
+// Weather glyphs share the same sun, moon and cloud geometry at every size.
+function symbol(row) {
+  const { label, kind } = condition(row.weather_code)
+  const sun = '<circle fill="#f2a839" cx="16" cy="16" r="8.2"/>' +
+    Array.from({ length: 8 }, (_, i) => `<path d="M16 2v3" transform="rotate(${45*i} 16 16)" stroke="#e69b27" stroke-linecap="round" stroke-width="2"/>`).join('')
+  const moon = '<path fill="#8293b0" d="M19 3a13 13 0 1 0 10 19A14 14 0 0 1 19 3"/>'
+  const orb = row.is_day === 0 ? moon : sun
+  const cloud = '<path d="M8 22a6 6 0 0 1 0-12 8.5 8.5 0 0 1 16 1 5.5 5.5 0 1 1 0 11Z" fill="var(--cloud)"/>'
+  let art = cloud
+  if (kind === 'clear') art = orb
+  else if (['fair','partly','showers'].includes(kind)) {
+    art = `<g transform="translate(10 -1) scale(.7)">${orb}</g>
+      <g transform="translate(0 ${kind === 'showers' ? 3 : 6}) scale(.88)">${cloud}</g>`
+  } else if (kind === 'cloud') art = '<g transform="translate(5 0) scale(.86)" opacity=".6">' + cloud + '</g><g transform="translate(0 5)">' + cloud + '</g>'
+  if (kind === 'storm') art += '<path fill="#eda129" d="M15 16h7l-5 7h4L11 32l3-8h-4z"/>'
+  if (kind === 'snow') art += '<path d="M9 26v.1m7 3v.1m7-3v.1" stroke="var(--blue)" stroke-width="3" stroke-linecap="round"/>'
+  if (kind === 'fog') art += '<path d="M4 25h22M9 29h20" stroke="var(--cloud)" stroke-width="2"/>'
+  if (['drizzle','sleet','rain','showers'].includes(kind)) art += `<path d="M10 25l-2 4m10-4-2 4${kind === 'drizzle' ? '' : 'm10-4-2 4'}" stroke="var(--blue)" stroke-width="2" stroke-linecap="round"/>`
+  if (kind === 'unknown') art = '<path d="M10 16h12" stroke="currentColor" stroke-width="2"/>'
+  return `<svg viewBox="0 0 32 32" class="weather" role="img" aria-label="${label}"><title>${label}</title>${art}</svg>`
+}
+
+function value(label, number, name) {
+  return `<div><small>${name ? icon(name) : ''}${label}</small><strong>${number}</strong></div>`
+}
+function metric(label, number, detail, name, extra = '') {
+  return `<div class="metric">${value(label, number, name)}<small>${detail}</small>${extra}</div>`
+}
+
+function renderCurrent() {
+  const { now, days: [today], times } = weather
+  const name = place.admin1 && !place.name.includes(place.admin1) ? placeLabel(place) :
+    [place.name, place.country].filter(Boolean).join(', ')
+  const stamp = times.date(now.time) + ' · As of ' + times.clock(now.time) + ' local time'
+  document.title = name + ' · SkyCast'
+  $('city').textContent = name
+  $('placeName').textContent = placeLabel(place)
+  $('date').textContent = $('stamp').textContent = stamp
+  $('temperature').innerHTML = valid(now.temperature_2m)
+    ? u.temp(now.temperature_2m).slice(0, -1) + '<sup>°' + unit + '</sup>' : missing
+  $('description').textContent = condition(now.weather_code).label
+  $('feels').textContent = 'Feels like ' + u.temp(now.apparent_temperature)
+  $('range').innerHTML = `<span>${icon('arrow-up')}High <b>${u.temp(today.temperature_2m_max)}</b></span>
+    <span>${icon('arrow-down')}Low <b>${u.temp(today.temperature_2m_min)}</b></span>`
+  $('hero').classList.toggle('night', now.is_day === 0)
+  const compass = valid(now.wind_direction_10m) && now.wind_speed_10m > 0
+    ? `<span class="compass" title="Wind from ${direction(now.wind_direction_10m)}"><span style="transform:rotate(${now.wind_direction_10m}deg)"></span></span>` : ''
+  const wind = now.wind_speed_10m === 0 ? 'Calm' : direction(now.wind_direction_10m)
+  const intervals = valid(now.interval) ? ' · ' + fixed(now.interval / 60) + ' min' : ''
+  $('metrics').innerHTML =
+    metric('Wind', u.speed(now.wind_speed_10m), wind + ' · gusts ' + u.speed(now.wind_gusts_10m), 'wind', compass) +
+    metric('Humidity', percent(now.relative_humidity_2m), 'Dew point ' + u.temp(now.dew_point_2m), 'droplets') +
+    metric('Visibility', u.distance(now.visibility), 'At ground level', 'eye') +
+    metric('UV index', fixed(now.uv_index, 1), uvLevel(now.uv_index) + ' · peak ' + fixed(today.uv_index_max, 1), 'sun') +
+    '<a id="airPreview" href="#air"></a>'
+  $('observations').innerHTML = value('Precipitation' + intervals, u.precip(now.precipitation), 'cloud-rain') +
+    value('Cloud cover', percent(now.cloud_cover), 'cloud') + value('Sea level pressure', fixed(now.pressure_msl, 0, ' hPa'), 'gauge') +
+    value('Sunrise', times.clock(today.sunrise), 'sunrise') + value('Sunset', times.clock(today.sunset), 'sunset')
+}
+
+function renderChart(reset = false) {
+  const { now, hours, times } = weather
+  const field = $('variable').value
+  const fmt = { temperature_2m: u.temp, visibility: u.distance, relative_humidity_2m: percent, wind_speed_10m: u.speed }[field]
+  const rows = [now, ...hours]
+  const values = rows.map(row => row[field]).filter(valid)
+  const min = Math.min(...values), max = Math.max(...values)
+  const points = rows.map((row, i) => ({
+    x: i * 100 + 50,
+    y: min === max ? 48 : 80 - 60 * (row[field] - min) / (max - min)
+  }))
+  let line = '', area = '', dots = '', start
+  const cells = rows.map((row, i) => {
+    const { x, y } = points[i]
+    // Split the paths at unavailable hours. Connecting across a gap would imply a reading.
+    if (valid(row[field])) {
+      if (i && valid(rows[i-1][field])) {
+        const last = points[i-1]
+        const step = ` C${last.x+40} ${last.y} ${x-40} ${y} ${x} ${y}`
+        line += step
+        area += step
+      } else {
+        start = x
+        line += ` M${x} ${y}`
+        area += ` M${x} ${y}`
+      }
+      if (!valid(rows[i+1]?.[field])) area += ` V104 H${start} Z`
+      dots += `<circle cx="${x}" cy="${y}" r="4.5"/>`
+    }
+    const time = i === 0 ? 'Now' : times.hour(row.time)
+    const date = times.date(row.time)
+    const pop = i ? percent(row.precipitation_probability) : missing
+    const amount = fmt(row[field])
+    const title = date + ' · ' + times.clock(row.time) + ' · ' + condition(row.weather_code).label +
+      (i ? ' · Precipitation chance in preceding hour ' + pop : '')
+    return `<div class="hour" title="${title}"><small>${time}</small>${symbol(row)}
+      <strong>${amount}</strong><span>${i ? icon('droplet') : ''}${pop}</span></div>`
+  })
+  const offset = reset ? 0 : chart.scrollLeft
+  chart.innerHTML = `<div class="series" style="--length:${rows.length}">${cells.join('')}
+    <svg viewBox="0 0 ${100*rows.length} 104" preserveAspectRatio="none" aria-hidden="true">
+    <defs><linearGradient id="area" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".2"/><stop offset="1" stop-color="currentColor" stop-opacity=".01"/></linearGradient></defs>
+    <path d="${area}" fill="url(#area)"/><path d="${line}" fill="none" stroke="currentColor" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
+    <g fill="var(--surface)" stroke="currentColor" stroke-width="2">${dots}</g></svg></div>`
+  chart.scrollLeft = offset
+  sizeChart()
+}
+function sizeChart() {
+  if (!chart.clientWidth) return
+  const width = $('variable').value === 'temperature_2m' ? 72 : 92
+  const visible = Math.max(2, Math.floor(chart.clientWidth / width))
+  chart.style.setProperty('--visible', Math.min(page === 'forecast' ? 14 : 9, visible))
+  updateControls()
+}
+function updateControls() {
+  $('prior').disabled = chart.scrollLeft < 2
+  $('next').disabled = chart.scrollLeft + chart.clientWidth >= chart.scrollWidth - 2
+  const first = chart.querySelector('.hour')
+  if (first?.offsetWidth) {
+    const rows = [weather.now, ...weather.hours]
+    const width = first.getBoundingClientRect().width
+    const index = Math.max(0, Math.min(rows.length - 1, Math.round(chart.scrollLeft / width)))
+    const count = Math.round(chart.clientWidth / width)
+    const start = rows[index], end = rows[Math.min(index + count - 1, rows.length - 1)]
+    $('hourNote').textContent = weather.times.date(start.time) === weather.times.date(end.time)
+      ? weather.times.date(start.time) : weather.times.day(start.time) + ' – ' + weather.times.day(end.time)
+  }
+}
+
+function renderWeek() {
+  const { days, times } = weather
+  const lows = days.map(d => d.temperature_2m_min).filter(valid)
+  const highs = days.map(d => d.temperature_2m_max).filter(valid)
+  const bottom = Math.min(...lows), span = Math.max(...highs) - bottom || 1
+  $('days').innerHTML = days.map((day, i) => {
+    const { temperature_2m_min: lo, temperature_2m_max: hi } = day
+    const bar = valid(lo) && valid(hi) ?
+      `<span style="left:${100*(lo-bottom)/span}%;width:${100*(hi-lo)/span}%"></span>` : ''
+    const extra = page === 'forecast' ? `
+      <div class="more"><span>${day.date}</span><span>${condition(day.weather_code).label}</span>
+      <span>Peak chance <b>${percent(day.precipitation_probability_max)}</b></span>
+      <span>Precipitation <b>${u.precip(day.precipitation_sum)}</b></span>
+      <span>Max wind <b>${u.speed(day.wind_speed_10m_max)}</b></span></div>` : ''
+    return `<div class="day"><div class="summary"><span>${i ? day.name : 'Today'}</span>${symbol(day)}
+      <span class="low">${u.temp(lo)}</span><div class="track">${bar}</div><b>${u.temp(hi)}</b></div>${extra}</div>`
+  }).join('')
+  const progress = daylight(weather.now, days[0])
+  const x = progress === null ? 0 : 20 + progress * 280
+  const y = 100 - 80 * Math.sin((progress || 0) * Math.PI)
+  const moonData = moon(weather.now.time)
+  const waxing = moonData.phase < 0.5 ? 1 : 0
+  const rx = Math.abs(Math.cos(2 * Math.PI * moonData.phase)) * 40
+  const phasePath = `M50 10A40 40 0 0 ${waxing} 50 90A${rx} 40 0 0 ${moonData.light < 50 ? 1-waxing : waxing} 50 10`
+  const duration = progress === null ? null : Math.round((days[0].sunset - days[0].sunrise)/60)
+  const arc = Array.from({length: 81}, (_, i) => [20 + i * 3.5, 100 - 80 * Math.sin(i * Math.PI / 80)].join(',')).join(' ')
+  $('forecast').innerHTML = `<div class="panel"><h2>Daylight</h2>
+    <div class="sun">
+      <svg viewBox="0 0 320 116" aria-hidden="true">
+        <polyline points="${arc}" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="4 4"/>
+        ${progress !== null && weather.now.is_day ? `<circle cx="${x}" cy="${y}" r="10" fill="#eea13a"/>` : ''}
+      </svg>
+      <span>${duration === null ? 'Times unavailable' : Math.floor(duration/60) + 'h ' + duration%60 + 'm'}</span>
+      <div>Sunrise <b>${times.clock(days[0].sunrise)}</b></div><div>Sunset <b>${times.clock(days[0].sunset)}</b></div>
+    </div></div>
+    <div class="panel"><h2>Moon phase</h2><div class="phase">
+      <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="40" fill="#30434e"/>
+        <path d="${phasePath}" fill="#f9da97"/></svg>
+      <div><h3>${moonData.name}</h3><p>About ${percent(moonData.light)} illuminated</p></div>
+    </div></div>`
+}
+
+function renderAir() {
+  const level = airLevel(air?.us_aqi)
+  const label = airPending ? 'Checking…' : level.label
+  const reading = fixed(air?.us_aqi)
+  $('airPreview').innerHTML = metric('Air quality', reading + ' <span class="scale-label">US AQI</span>', label, 'leaf', icon('arrow-up-right'))
+  const items = [
+    ['PM2.5', 'pm2_5'], ['PM10', 'pm10'], ['Ozone', 'ozone'], ['Nitrogen dioxide', 'nitrogen_dioxide'],
+    ['Sulphur dioxide', 'sulphur_dioxide'], ['Carbon monoxide', 'carbon_monoxide']
+  ]
+  const scale = ['Good', 'Moderate', 'Sensitive groups', 'Unhealthy', 'Very unhealthy', 'Hazardous']
+  const ranges = ['0–50', '51–100', '101–150', '151–200', '201–300', '301+']
+  const estimate = airPending ? 'Checking air quality…' : air ? 'Model estimate for ' +
+    weather.times.date(air.time) + ' · ' + weather.times.clock(air.time) : 'Air quality data is unavailable.'
+  $('air').innerHTML = `<div class="heading"><h1>Air quality</h1><button data-refresh>${icon('refresh-cw')}Refresh</button></div>
+    <p>${estimate}</p>
+    <div class="air-reading"><div>${reading}<small>US AQI</small></div>
+      <div><h2>${label}</h2><p>${airPending ? '' : level.description}</p></div>
+      ${value('European AQI', fixed(air?.european_aqi))}</div>
+    <div class="scale">${scale.map((name,i) => `<div class="${i === level.index ? 'selected' : ''}">
+      <b>${ranges[i]}</b><small>${name}</small></div>`).join('')}</div>
+    <h2>Pollutants <small>µg/m³</small></h2>
+    <div class="values pollutants">${items.map(([name,key]) => value(name, fixed(air?.[key], 1))).join('')}</div>
+    <p>Estimates from <a href="https://atmosphere.copernicus.eu/">CAMS</a> via <a href="https://open-meteo.com/en/docs/air-quality-api">Open-Meteo</a> can differ from local monitors.
+    <a href="https://www.airnow.gov/aqi/aqi-basics/">US AQI guide ${icon('arrow-up-right')}</a></p>`
+  const notes = advisories(weather, air, u)
+  $('count').hidden = !notes.length
+  $('count').textContent = notes.length
+  $('alerts').innerHTML = `<h1>Weather alerts</h1>
+    <p>SkyCast flags forecast thresholds for today. Check your local weather service for official warnings.</p>
+    ${notes.map(({title, detail}) => `<article><h3>${title}</h3><p>${detail}</p></article>`).join('') ||
+    '<article>No thresholds reached in the available readings.</article>'}
+    ${!valid(air?.us_aqi) ? '<p>' + estimate + '</p>' : ''}`
+}
+
+function renderMap() {
+  const { latitude: lat, longitude: lon } = place
+  const box = [lon - 0.06, lat - 0.06, lon + 0.06, lat + 0.06]
+  const params = new URLSearchParams({ bbox: box.join(','), layer: 'mapnik', marker: lat + ',' + lon })
+  const url = 'https://www.openstreetmap.org/export/embed.html?' + params
+  if ($('map').src !== url) $('map').src = url
+  $('openMap').href = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=13/${lat}/${lon}`
+  const zone = weather.times.zone(weather.now.time).split('GMT').pop() || '+00:00'
+  $('geography').innerHTML = value('Coordinates', lat.toFixed(4) + ', ' + lon.toFixed(4)) +
+    value('Time zone', escape(weather.timezone)) + value('UTC offset', zone) +
+    value('Model elevation', u.elevation(weather.elevation))
+}
+
+function render(reset = false) {
+  applySettings()
+  if (!weather) return
+  renderCurrent()
+  renderAir()
+  renderChart(reset)
+  renderWeek()
+  if (page === 'home') paint($('land'), weather)
+  if (page === 'maps') renderMap()
+  freshness()
+}
+
+function freshness() {
+  if (!weather) return
+  const age = formatTime() - weather.now.time
+  const stale = age > 2700 || formatTime() - checked > 1200
+  $('freshness').textContent = (stale ? 'Older estimate · ' : 'Weather estimate · ') +
+    weather.times.date(weather.now.time) + ' · ' + weather.times.clock(weather.now.time)
+  $('freshness').classList.toggle('old', stale)
+  if (stale && $('message').hidden && !request) notify('Showing an older forecast for ' + place.name + '.', place)
+}
+
+function notify(text, retry) {
+  failed = retry
+  $('message').hidden = false
+  $('message').querySelector('span').textContent = text
+  $('retry').hidden = !retry
+  $('dismiss').hidden = !weather && !!retry
+}
+
+async function get(url, signal, timeout = 12000) {
+  const controller = new AbortController()
+  const cancel = () => controller.abort()
+  signal?.addEventListener('abort', cancel, { once: true })
+  const timer = setTimeout(cancel, timeout)
+  try {
+    const response = await fetch(url, { signal: controller.signal, cache: 'no-store' })
+    if (!response.ok) throw new Error('Request failed')
+    const result = await response.json()
+    if (result.error) throw new Error('Provider error')
+    return result
   } finally {
-    state.isLoading = false;
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', cancel)
   }
 }
 
-/* ---------- derived alerts ---------- */
-function deriveAlerts() {
-  const w = state.weather;
-  const a = state.air;
-  const alerts = [];
-  const c = w.current;
-  const d = w.daily;
-
-  if ([65, 82, 95, 96, 99].includes(c.weather_code)) {
-    alerts.push({ icon: "⛈️", level: "bad", title: "Severe weather warning",
-      text: `${weatherInfo(c.weather_code).label} detected. Stay indoors, avoid open fields and unplug sensitive electronics.` });
-  } else if ([63, 65, 81].includes(c.weather_code)) {
-    alerts.push({ icon: "🌧️", level: "warn", title: "Heavy rain advisory",
-      text: "Steady rainfall expected — carry an umbrella and watch for waterlogged roads." });
-  }
-
-  if (isNum(d.wind_gusts_10m_max?.[0]) && Number(d.wind_gusts_10m_max[0]) >= 40) {
-    alerts.push({ icon: "💨", level: "warn", title: "Strong wind gusts",
-      text: `Gusts up to ${formatWind(d.wind_gusts_10m_max[0])} expected today. Secure loose objects outdoors.` });
-  }
-
-  if (isNum(d.uv_index_max?.[0]) && Number(d.uv_index_max[0]) >= 8) {
-    alerts.push({ icon: "🔆", level: "warn", title: "High UV exposure",
-      text: `UV index peaks at ${Number(d.uv_index_max[0]).toFixed(1)}. Use sunscreen and avoid direct sun at midday.` });
-  }
-
-  if (isNum(d.temperature_2m_max?.[0]) && Number(d.temperature_2m_max[0]) >= 40) {
-    alerts.push({ icon: "🔥", level: "bad", title: "Heat warning",
-      text: `Daytime high near ${formatTemp(d.temperature_2m_max[0])}°. Stay hydrated and avoid peak heat.` });
-  }
-  if (isNum(d.temperature_2m_min?.[0]) && Number(d.temperature_2m_min[0]) <= 2) {
-    alerts.push({ icon: "❄️", level: "warn", title: "Cold / frost advisory",
-      text: `Temperatures may drop to ${formatTemp(d.temperature_2m_min[0])}°. Dress in warm layers.` });
-  }
-
-  if (isNum(d.precipitation_sum?.[0]) && Number(d.precipitation_sum[0]) >= 20) {
-    alerts.push({ icon: "🌊", level: "warn", title: "Significant rainfall total",
-      text: `Up to ${Number(d.precipitation_sum[0]).toFixed(0)} mm of rain forecast today — possible flooding in low areas.` });
-  }
-
-  const aqi = a?.current?.us_aqi;
-  if (isNum(aqi) && Number(aqi) > 150) {
-    alerts.push({ icon: "😷", level: "bad", title: "Poor air quality",
-      text: `US AQI is ${Math.round(Number(aqi))}. Consider a mask outdoors and keep windows closed.` });
-  } else if (isNum(aqi) && Number(aqi) > 100) {
-    alerts.push({ icon: "😷", level: "warn", title: "Moderate air quality risk",
-      text: `US AQI is ${Math.round(Number(aqi))} — sensitive groups should limit long outdoor exertion.` });
-  }
-
-  state.alerts = alerts;
-  const badge = $("alertBadge");
-  badge.textContent = alerts.length;
-  badge.classList.toggle("hidden", alerts.length === 0);
-}
-
-function renderAlertsPage() {
-  const summary = $("alertsSummary");
-  const list = $("alertsList");
-  summary.textContent = state.location
-    ? `${state.alerts.length} active ${state.alerts.length === 1 ? "advisory" : "advisories"} for ${state.location.name}`
-    : "";
-  if (!state.alerts.length) {
-    list.innerHTML = `<div class="alerts-empty"><span class="big">✅</span><strong>No active weather alerts.</strong><br>Everything looks calm for ${escapeHTML(state.location?.name || "your area")} right now. Alerts appear here automatically for storms, heavy rain, heat, frost, high UV and poor air quality.</div>`;
-    return;
-  }
-  list.innerHTML = state.alerts.map(a => `
-    <div class="alert-item level-${a.level}">
-      <span class="a-ico">${a.icon}</span>
-      <div><strong>${a.title}</strong><p>${a.text}</p></div>
-    </div>`).join("");
-}
-
-/* ---------- theme ---------- */
-function effectiveTheme() {
-  if (state.theme === "auto") {
-    // first visit: follow sunrise/sunset at the selected location
-    return state.weather && Number(state.weather.current?.is_day) === 1 ? "light" : "dark";
-  }
-  return state.theme;
-}
-
-function applyTheme() {
-  document.body.classList.toggle("light", effectiveTheme() === "light");
-  document.querySelectorAll(".theme-btn").forEach(b =>
-    b.classList.toggle("active", b.dataset.theme === effectiveTheme()));
-}
-
-function setTheme(theme) {
-  state.theme = theme;
-  localStorage.setItem("skycastTheme", theme);
-  applyTheme();
-}
-
-/* ---------- pages ---------- */
-function showPage(name) {
-  document.querySelectorAll(".page").forEach(p =>
-    p.classList.toggle("active", p.id === `page-${name}`));
-  document.querySelectorAll(".nav-item").forEach(b =>
-    b.classList.toggle("active", b.dataset.nav === name));
-  window.scrollTo({ top: 0 });
-
-  if (name === "maps") loadMap();
-  if (name === "alerts") renderAlertsPage();
-}
-
-/* ---------- render ---------- */
-function renderAll() {
-  applyTheme();
-  renderHero();
-  renderStats();
-  renderLive();
-  renderHourly();
-  renderDaily();
-  renderSunMoon();
-  renderMoon();
-  renderAQI();
-  if ($("page-maps").classList.contains("active")) loadMap();
-  if ($("page-alerts").classList.contains("active")) renderAlertsPage();
-}
-
-function renderHero() {
-  const w = state.weather;
-  const c = w.current;
-  const info = weatherInfo(c.weather_code, Number(c.is_day) === 1);
-
-  $("hero").className = `hero scene-${info.scene}`;
-  $("locationName").textContent =
-    [state.location.name, state.location.country].filter(Boolean).join(", ") || "Current location";
-  $("heroDate").textContent = fmtDate(c.time);
-  $("heroTime").textContent = fmtTime(c.time);
-  $("currentTemp").textContent = formatTemp(c.temperature_2m);
-  $("unitLabel").textContent = state.unit;
-  $("currentIcon").textContent = info.icon;
-  $("currentDescription").textContent = info.label;
-  $("heroTip").textContent = info.tip;
-  $("feelsLike").textContent = `${formatTemp(c.apparent_temperature)}°${state.unit}`;
-  $("chipHumidity").textContent = `${Math.round(c.relative_humidity_2m)}%`;
-  $("chipWind").textContent = formatWind(c.wind_speed_10m);
-  $("chipUV").textContent = `${isNum(c.uv_index) ? Number(c.uv_index).toFixed(1) : "—"} (${uvLabel(c.uv_index)})`;
-}
-
-function hourIndex() {
-  const times = state.weather.hourly.time;
-  const current = state.weather.current.time;
-  const exact = times.indexOf(current);
-  if (exact >= 0) return exact;
-  let idx = 0;
-  for (let i = 0; i < times.length; i++) if (times[i] <= current) idx = i;
-  return idx;
-}
-
-function renderStats() {
-  const c = state.weather.current;
-  const h = state.weather.hourly;
-  const start = hourIndex();
-
-  $("windSpeed").textContent = formatWind(c.wind_speed_10m);
-  $("windDir").textContent = `${dirLabel(c.wind_direction_10m)} · gusts ${formatWind(c.wind_gusts_10m)}`;
-  $("compassNeedle").setAttribute("transform", `rotate(${Math.round(Number(c.wind_direction_10m) || 0)} 30 30)`);
-
-  $("humidityVal").textContent = `${Math.round(c.relative_humidity_2m)}%`;
-  drawSpark($("humiditySpark"), h.relative_humidity_2m, start, 0, 100);
-
-  $("visibilityVal").textContent = formatVisibility(c.visibility);
-  drawSpark($("visibilitySpark"), h.visibility, start);
-
-  const uv = c.uv_index;
-  $("uvVal").textContent = isNum(uv) ? Number(uv).toFixed(1) : "—";
-  $("uvLabel").textContent = uvLabel(uv);
-  $("uvFill").style.width = `${Math.min(100, (Number(uv) || 0) / 11 * 100)}%`;
-}
-
-function drawSpark(svg, series, start, floor, ceil) {
-  if (!svg) return;
-  const vals = [];
-  for (let i = start; i < Math.min(start + 24, (series || []).length); i++) {
-    vals.push(isNum(series[i]) ? Number(series[i]) : null);
-  }
-  if (!vals.length || vals.every(v => v === null)) { svg.innerHTML = ""; return; }
-
-  let min = floor !== undefined ? floor : Math.min(...vals.filter(v => v !== null));
-  let max = ceil !== undefined ? ceil : Math.max(...vals.filter(v => v !== null));
-  if (min === max) { min -= 1; max += 1; }
-
-  const pts = vals.map((v, i) => {
-    const x = (i / Math.max(1, vals.length - 1)) * 100;
-    const y = 38 - ((v ?? min) - min) / (max - min) * 36;
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  });
-
-  svg.innerHTML = `
-    <polygon points="0,40 ${pts.join(" ")} 100,40"></polygon>
-    <polyline points="${pts.join(" ")}"></polyline>`;
-}
-
-function renderLive() {
-  const c = state.weather.current;
-  $("precipVal").textContent = isNum(c.precipitation) ? `${Number(c.precipitation).toFixed(1)} mm` : "—";
-  $("cloudVal").textContent = `${Math.round(c.cloud_cover)}%`;
-  $("pressureVal").textContent = `${Math.round(c.pressure_msl)} hPa`;
-  $("dewVal").textContent = `${formatTemp(c.dew_point_2m)}°${state.unit}`;
-}
-
-function renderHourly() {
-  const h = state.weather.hourly;
-  const start = hourIndex();
-  const count = state.hourlyExpanded ? Math.min(24, h.time.length - start) : 8;
-
-  const cards = [];
-  for (let i = 0; i < count; i++) {
-    const idx = start + i;
-    const info = weatherInfo(h.weather_code[idx], Number(h.is_day[idx]) === 1);
-    const pop = h.precipitation_probability?.[idx];
-    cards.push(`
-      <div class="hour-card ${i === 0 ? "now" : ""}">
-        <small>${i === 0 ? "Now" : fmtHour(h.time[idx])}</small>
-        <div class="h-ico">${info.icon}</div>
-        <strong>${formatTemp(h.temperature_2m[idx])}°</strong>
-        <span class="h-rain">${pop == null ? "" : `💧${Math.round(pop)}%`}</span>
-      </div>`);
-  }
-  $("hourlyStrip").innerHTML = cards.join("");
-  $("hourlyToggle").textContent = state.hourlyExpanded ? "Show Less ←" : "View All →";
-}
-
-function renderDaily() {
-  const d = state.weather.daily;
-  const cards = d.time.map((date, i) => {
-    const info = weatherInfo(d.weather_code[i], true);
-    const pop = d.precipitation_probability_max?.[i];
-    return `
-      <div class="day-card ${i === 0 ? "today" : ""}">
-        <small>${i === 0 ? "Today" : fmtDay(date)}</small>
-        <div class="d-ico">${info.icon}</div>
-        <div class="temps"><span class="hi">${formatTemp(d.temperature_2m_max[i])}°</span><span class="lo">${formatTemp(d.temperature_2m_min[i])}°</span></div>
-        <div class="d-extra">
-          💧 ${pop == null ? "—" : Math.round(pop) + "%"}<br>
-          🌧️ ${isNum(d.precipitation_sum[i]) ? Number(d.precipitation_sum[i]).toFixed(1) + " mm" : "—"}<br>
-          🌬️ ${formatWind(d.wind_speed_10m_max[i])}
-        </div>
-      </div>`;
-  }).join("");
-  $("dailyGrid").innerHTML = cards;
-  $("dailyGrid").classList.toggle("expanded", state.dailyExpanded);
-  $("dailyToggle").textContent = state.dailyExpanded ? "Show Less ←" : "View All →";
-}
-
-function renderSunMoon() {
-  const d = state.weather.daily;
-  const sunrise = d.sunrise?.[0];
-  const sunset = d.sunset?.[0];
-  $("sunriseVal").textContent = fmtTime(sunrise);
-  $("sunsetVal").textContent = fmtTime(sunset);
-
-  const nowP = timeParts(state.weather.current.time);
-  const riseP = timeParts(sunrise);
-  const setP = timeParts(sunset);
-  const dot = $("sunDot");
-  const progressPath = $("sunArcProgress");
-  if (!nowP || !riseP || !setP) return;
-
-  const nowMin = nowP.h * 60 + nowP.m;
-  const riseMin = riseP.h * 60 + riseP.m;
-  const setMin = setP.h * 60 + setP.m;
-  const frac = Math.max(0, Math.min(1, (nowMin - riseMin) / Math.max(1, setMin - riseMin)));
-
-  const angle = Math.PI * (1 - frac);
-  dot.setAttribute("transform", `translate(${(110 + 95 * Math.cos(angle)).toFixed(1)} ${(95 - 95 * Math.sin(angle)).toFixed(1)})`);
-  dot.style.opacity = nowMin >= riseMin && nowMin <= setMin ? "1" : "0.25";
-
-  const ex = 110 + 95 * Math.cos(angle);
-  const ey = 95 - 95 * Math.sin(angle);
-  progressPath.setAttribute("d", frac > 0
-    ? `M 15 95 A 95 95 0 0 1 ${ex.toFixed(1)} ${ey.toFixed(1)}`
-    : "");
-}
-
-function renderMoon() {
-  const m = moonInfo(new Date());
-  $("moonIcon").textContent = m.icon;
-  $("moonPhaseName").textContent = m.name;
-  $("moonIllum").textContent = `${m.illum}% illuminated`;
-}
-
-function renderAQI() {
-  const a = state.air?.current;
-  if (!a || !isNum(a.us_aqi)) {
-    $("aqiVal").textContent = "—";
-    $("euAqiVal").textContent = "—";
-    $("aqiBadge").textContent = "N/A";
-    $("aqiBadge").className = "aqi-badge";
-    $("aqiDesc").textContent = "Air quality data is unavailable for this location.";
-    ["pm25", "pm10", "o3", "no2", "so2", "co"].forEach(id => $(id).textContent = "—");
-    return;
-  }
-  const aqi = Number(a.us_aqi);
-  const info = aqiLabel(aqi);
-  $("aqiVal").textContent = Math.round(aqi);
-  $("euAqiVal").textContent = isNum(a.european_aqi) ? Math.round(Number(a.european_aqi)) : "—";
-  $("aqiBadge").textContent = info.label;
-  $("aqiBadge").className = `aqi-badge ${info.cls}`.trim();
-  $("aqiDesc").textContent = AQI_DESC[info.cls] || AQI_DESC[""];
-  $("aqiMarker").style.left = `${Math.min(100, aqi / 300 * 100).toFixed(1)}%`;
-
-  const v1 = (x) => isNum(x) ? Number(x).toFixed(1) : "—";
-  $("pm25").textContent = v1(a.pm2_5);
-  $("pm10").textContent = v1(a.pm10);
-  $("o3").textContent = v1(a.ozone);
-  $("no2").textContent = v1(a.nitrogen_dioxide);
-  $("so2").textContent = v1(a.sulphur_dioxide);
-  $("co").textContent = isNum(a.carbon_monoxide) ? Math.round(Number(a.carbon_monoxide)).toString() : "—";
-}
-
-/* ---------- maps page ---------- */
-function loadMap() {
-  if (!state.location) return;
-  const { latitude, longitude } = state.location;
-  const d = 0.06;
-  $("mapTitle").textContent = [state.location.name, state.location.country].filter(Boolean).join(", ");
-  $("mapFrame").src =
-    `https://www.openstreetmap.org/export/embed.html?bbox=${longitude - d}%2C${latitude - d}%2C${longitude + d}%2C${latitude + d}&layer=mapnik&marker=${latitude}%2C${longitude}`;
-  $("mapOpenLink").href = `https://www.openstreetmap.org/?mlat=${latitude}&mlon=${longitude}#map=13/${latitude}/${longitude}`;
-  $("coords").textContent = `${Number(latitude).toFixed(4)}, ${Number(longitude).toFixed(4)}`;
-  $("timezoneFull").textContent = state.weather?.timezone || "—";
-  $("utcOffset").textContent = fmtUTCOffset(state.weather?.utc_offset_seconds);
-  $("elevationVal").textContent = isNum(state.weather?.elevation) ? `${Math.round(Number(state.weather.elevation))} m` : "—";
-}
-
-/* ---------- search ---------- */
-async function searchLocations(query) {
-  const params = new URLSearchParams({ name: query, count: 8, language: "en", format: "json" });
-  const data = await fetchJSON(`${GEO_API}?${params}`);
-  return data.results || [];
-}
-
-function renderSearchResults(results) {
-  const box = $("searchResults");
-  if (!results.length) {
-    box.innerHTML = `<div class="search-result"><span>No locations found.</span></div>`;
-    box.classList.add("show");
-    return;
-  }
-  box.innerHTML = results.map((r, i) => `
-    <div class="search-result" data-i="${i}" role="option">
-      <div><strong>${escapeHTML(r.name)}</strong><span>${escapeHTML([r.admin1, r.country].filter(Boolean).join(", "))}</span></div>
-      <span>${Number(r.latitude).toFixed(2)}, ${Number(r.longitude).toFixed(2)}</span>
-    </div>`).join("");
-  box.classList.add("show");
-
-  box.querySelectorAll("[data-i]").forEach(el => {
-    el.addEventListener("click", () => selectLocation(results[Number(el.dataset.i)]));
-  });
-}
-
-function selectLocation(result) {
-  $("searchResults").classList.remove("show");
-  $("searchInput").value = "";
-  loadWeather({
-    name: result.name,
-    admin1: result.admin1 || "",
-    country: result.country || "",
-    latitude: Number(result.latitude),
-    longitude: Number(result.longitude)
-  });
-  showPage("home");
-}
-
-function escapeHTML(v) {
-  return String(v ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
-}
-
-/* ---------- geolocation ---------- */
-async function reverseGeocode(lat, lon) {
+// Commit a location only once weather has loaded. The air request is independent
+// and can complete later, but may never populate another city's readings.
+async function load(target, silent = false) {
+  lastAttempt = formatTime()
+  const id = ++requestId
+  locating = false
+  request?.abort()
+  request = new AbortController()
+  const { signal } = request
+  const changed = !place || target.latitude !== place.latitude || target.longitude !== place.longitude
+  $('loading').hidden = silent
+  $('loading').textContent = 'Checking weather for ' + target.name + '…'
+  if (!silent) $('message').hidden = true
+  const airResult = get(dataURL(target, true), signal).catch(() => null)
   try {
-    const data = await fetchJSON(`${REVERSE_API}?latitude=${lat}&longitude=${lon}&localityLanguage=en`);
-    return {
-      name: data.city || data.locality || data.principalSubdivision || "My Location",
-      admin1: data.principalSubdivision || "",
-      country: data.countryName || ""
-    };
+    const result = forecast(await get(dataURL(target), signal))
+    if (id !== requestId) return
+    place = target
+    weather = result
+    checked = formatTime()
+    save('Place', JSON.stringify(place))
+    air = null
+    airPending = true
+    $('loading').hidden = true
+    if (!silent || failed === target) $('message').hidden = true
+    render(changed)
+    if (changed || !silent) route()
+    const data = await airResult
+    if (id !== requestId) return
+    airPending = false
+    if (valid(data?.current?.time)) air = data.current
+    renderAir()
   } catch {
-    return { name: "My Location", admin1: "", country: "" };
+    if (id !== requestId) return
+    const fallback = weather ? ' Showing the last forecast for ' + place.name + '.' : ' Check your connection.'
+    notify('Couldn’t update ' + target.name + '.' + fallback, target)
+  } finally {
+    if (id === requestId) {
+      request = null
+      $('loading').hidden = true
+      freshness()
+    }
   }
 }
 
-function useMyLocation() {
-  if (!navigator.geolocation) {
-    showToast("Geolocation is not supported — search for a city instead.");
-    return;
-  }
-  showToast("Detecting your location…");
-  navigator.geolocation.getCurrentPosition(
-    async (pos) => {
-      const { latitude, longitude } = pos.coords;
-      const place = await reverseGeocode(latitude, longitude);
-      loadWeather({ ...place, latitude, longitude });
-    },
-    () => {
-      showToast("Location access denied — showing default city.");
-      loadWeather(DEFAULT_PLACE);
-    },
-    { enableHighAccuracy: true, timeout: 12000, maximumAge: 300000 }
-  );
+let searchTimer, searchRequest, matches = [], active = -1
+const input = $('query'), results = $('results')
+function closeSearch() {
+  clearTimeout(searchTimer)
+  searchRequest?.abort()
+  results.hidden = true
+  input.setAttribute('aria-expanded', 'false')
+  input.removeAttribute('aria-activedescendant')
+  active = -1
+  matches = []
 }
-
-/* ---------- units ---------- */
-function setUnit(unit) {
-  state.unit = unit;
-  localStorage.setItem("skycastUnit", unit);
-  document.querySelectorAll(".unit-btn").forEach(b =>
-    b.classList.toggle("active", b.dataset.unit === unit));
-  if (state.weather) renderAll();
+function choose(item) {
+  if (!item) return
+  closeSearch()
+  input.value = ''
+  input.blur()
+  location.hash = 'home'
+  load({ name: item.name, admin1: item.admin1 || '', country: item.country || '',
+    latitude: item.latitude, longitude: item.longitude })
 }
-
-/* ---------- init ---------- */
-function init() {
-  // sidebar navigation (each item opens its own page)
-  document.querySelectorAll(".nav-item").forEach(btn =>
-    btn.addEventListener("click", () => showPage(btn.dataset.nav)));
-  $("brandLink").addEventListener("click", (e) => { e.preventDefault(); showPage("home"); });
-
-  // topbar
-  $("locateBtn").addEventListener("click", useMyLocation);
-  $("bellBtn").addEventListener("click", () => showPage("alerts"));
-  $("themeBtn").addEventListener("click", () => {
-    const eff = document.body.classList.contains("light") ? "light" : "dark";
-    setTheme(eff === "light" ? "dark" : "light");
-  });
-  $("settingsBtn").addEventListener("click", () => showPage("settings"));
-  $("heroLocation").addEventListener("click", () => {
-    $("searchInput").focus();
-    $("searchInput").scrollIntoView({ behavior: "smooth", block: "center" });
-  });
-
-  // search
-  let debounce;
-  $("searchInput").addEventListener("input", (e) => {
-    const q = e.target.value.trim();
-    clearTimeout(debounce);
-    if (q.length < 2) { $("searchResults").classList.remove("show"); return; }
-    debounce = setTimeout(async () => {
-      try { renderSearchResults(await searchLocations(q)); }
-      catch { showToast("Search is temporarily unavailable."); }
-    }, 300);
-  });
-
-  $("searchInput").addEventListener("keydown", async (e) => {
-    if (e.key === "Escape") $("searchResults").classList.remove("show");
-    if (e.key !== "Enter") return;
-    const q = $("searchInput").value.trim();
-    if (q.length < 2) return;
-    try {
-      const results = await searchLocations(q);
-      if (results[0]) selectLocation(results[0]);
-      else showToast(`No results for “${q}”.`);
-    } catch { showToast("Search failed. Try again."); }
-  });
-
-  document.addEventListener("click", (e) => {
-    if (!e.target.closest(".search-wrap")) $("searchResults").classList.remove("show");
-  });
-
-  // view-all toggles
-  $("hourlyToggle").addEventListener("click", () => {
-    state.hourlyExpanded = !state.hourlyExpanded;
-    renderHourly();
-  });
-  $("dailyToggle").addEventListener("click", () => {
-    state.dailyExpanded = !state.dailyExpanded;
-    renderDaily();
-  });
-
-  // units & theme
-  document.querySelectorAll(".unit-btn").forEach(btn =>
-    btn.addEventListener("click", () => setUnit(btn.dataset.unit)));
-  document.querySelectorAll(".theme-btn").forEach(btn =>
-    btn.addEventListener("click", () => setTheme(btn.dataset.theme)));
-  setUnit(state.unit);
-  applyTheme();
-
-  // auto refresh every 10 minutes
-  state.refreshTimer = setInterval(() => {
-    if (state.location && !state.isLoading) loadWeather(state.location, { silent: true });
-  }, 10 * 60 * 1000);
-
-  // initial load: saved place first, otherwise quiet geolocation, else default city
-  const saved = localStorage.getItem("skycastPlace");
-  if (saved) {
-    try { loadWeather(JSON.parse(saved)); return; } catch { /* fall through */ }
-  }
-  if (navigator.geolocation) {
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const { latitude, longitude } = pos.coords;
-        const place = await reverseGeocode(latitude, longitude);
-        loadWeather({ ...place, latitude, longitude });
-      },
-      () => loadWeather(DEFAULT_PLACE),
-      { timeout: 6000, maximumAge: 600000 }
-    );
-  } else {
-    loadWeather(DEFAULT_PLACE);
+async function search(selectFirst = false) {
+  closeSearch()
+  const name = input.value.trim()
+  if (name.length < 2) return
+  searchRequest = new AbortController()
+  const { signal } = searchRequest
+  const params = new URLSearchParams({ name, count: 8, language: 'en', format: 'json' })
+  results.hidden = false
+  results.textContent = 'Searching…'
+  input.setAttribute('aria-expanded', 'true')
+  try {
+    const response = await get('https://geocoding-api.open-meteo.com/v1/search?' + params, signal, 8000)
+    if (signal.aborted) return
+    matches = (response.results || []).filter(validPlace)
+    if (!matches.length) { results.textContent = 'No cities found'; return }
+    if (selectFirst) { choose(matches[0]); return }
+    results.innerHTML = matches.map((match, i) => `
+      <div role="option" id="option-${i}" data-index="${i}" aria-selected="false">
+        <b>${escape(match.name)}</b><small>${escape([match.admin1, match.country].filter(Boolean).join(', '))}</small>
+      </div>`).join('')
+  } catch {
+    if (!signal.aborted) results.textContent = 'Search unavailable. Try again.'
   }
 }
 
-document.addEventListener("DOMContentLoaded", init);
+input.addEventListener('input', () => {
+  closeSearch()
+  if (input.value.trim().length >= 2) searchTimer = setTimeout(search, 250)
+})
+input.addEventListener('keydown', event => {
+  if (event.key === 'Escape' || event.key === 'Tab') return closeSearch()
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    return matches.length ? choose(matches[Math.max(0, active)]) : search(true)
+  }
+  if (!matches.length || !['ArrowUp','ArrowDown'].includes(event.key)) return
+  event.preventDefault()
+  const step = event.key === 'ArrowDown' ? 1 : -1
+  active = active < 0 && step < 0 ? matches.length - 1 : (active + step + matches.length) % matches.length
+  Array.from(results.children).forEach((el,i) => el.setAttribute('aria-selected', i === active))
+  input.setAttribute('aria-activedescendant', 'option-' + active)
+  results.children[active].scrollIntoView({ block: 'nearest' })
+})
+results.addEventListener('click', event => choose(matches[event.target.closest('[data-index]')?.dataset.index]))
+
+let locateId = 0
+function locate() {
+  if (!navigator.geolocation) return notify('Location services unavailable. Search for a city.')
+  const id = ++locateId
+  const version = requestId
+  locating = true
+  closeSearch()
+  notify('Finding your location…')
+  navigator.geolocation.getCurrentPosition(async ({ coords }) => {
+    if (version !== requestId || id !== locateId) return
+    const latitude = Number(coords.latitude.toFixed(4))
+    const longitude = Number(coords.longitude.toFixed(4))
+    const query = new URLSearchParams({ latitude, longitude, localityLanguage: 'en' })
+    const data = await get('https://api.bigdatacloud.net/data/reverse-geocode-client?' + query, null, 4500).catch(() => null)
+    if (version !== requestId || id !== locateId) return
+    choose({ latitude, longitude, name: data?.city || data?.locality || 'My location',
+      admin1: data?.principalSubdivision, country: data?.countryName })
+  }, () => {
+    if (version !== requestId || id !== locateId) return
+    locating = false
+    notify('Couldn’t get your location. Search for a city or allow location access.', weather ? null : storedPlace())
+  }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 })
+}
+
+for (const item of all('[data-icon]')) item.outerHTML = icon(item.dataset.icon)
+document.addEventListener('click', event => {
+  const el = event.target
+  if (el.closest('.bar a')?.hash === '#' + page) {
+    event.preventDefault()
+    window.scrollTo(0, 0)
+  }
+  if (!el.closest('.search')) closeSearch()
+  if (el.closest('[data-search]')) {
+    input.focus()
+    input.select()
+    window.scrollTo(0, 0)
+  }
+  if (el.closest('[data-refresh]')) load(place || storedPlace())
+  const choice = el.closest('[data-unit], [data-theme]')
+  if (choice?.dataset.unit) {
+    unit = choice.dataset.unit
+    u = units(unit)
+    save('Unit', unit)
+    render()
+  }
+  if (choice?.dataset.theme) {
+    theme = choice.dataset.theme
+    save('Theme', theme)
+    applySettings()
+  }
+})
+$('locate').onclick = locate
+$('retry').onclick = () => load(failed)
+$('dismiss').onclick = () => { $('message').hidden = true }
+$('variable').onchange = () => renderChart()
+chart.onscroll = updateControls
+for (const [button, step] of [['prior', -1], ['next', 1]]) {
+  $(button).onclick = () => chart.scrollBy({ left: step * chart.clientWidth, behavior:
+    matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+}
+new ResizeObserver(() => {
+  if (weather && page === 'home') paint($('land'), weather)
+}).observe($('hero'))
+new ResizeObserver(sizeChart).observe(chart)
+window.addEventListener('hashchange', () => {
+  route()
+  if (weather) {
+    renderWeek()
+    sizeChart()
+  }
+})
+
+function checkForUpdates() {
+  if (!document.hidden && !request && !locating && place && formatTime() - lastAttempt >= refreshInterval) load(place, true)
+}
+setInterval(checkForUpdates, 30000)
+document.addEventListener('visibilitychange', checkForUpdates)
+window.addEventListener('online', () => {
+  if (!request && !locating) load(failed || place || storedPlace())
+})
+applySettings()
+route()
+load(storedPlace())
