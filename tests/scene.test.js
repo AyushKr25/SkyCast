@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { sceneFor } from '../scene.js'
+import { isNight, sceneFor } from '../scene.js'
 
 const scene = (code, day = 1, time = 150) => sceneFor({
   now: { time, weather_code: code, is_day: day },
@@ -34,6 +34,29 @@ test('light, moderate and heavy precipitation are visually distinct', () => {
   assert.equal(scene(75).kind, 'snow')
   assert.equal(scene(95).kind, 'storm')
   assert.notEqual(scene(95).palette, scene(65).palette)
+})
+
+test('manual mode changes only the lighting, while Auto follows the current city', () => {
+  for (const code of [0, 2, 3, 45, 65, 75, 95]) {
+    for (const is_day of [0, 1]) {
+      const now = Object.freeze({ time: is_day ? 150 : 230, weather_code: code, is_day })
+      const weather = { now, days: [{ sunrise: 100, sunset: 200 }] }
+      const day = sceneFor(weather, 'light')
+      const night = sceneFor(weather, 'dark')
+      assert.equal(day.day, true)
+      assert.equal(night.day, false)
+      assert.notEqual(day.palette, night.palette)
+      for (const key of ['kind', 'landscape', 'intensity']) assert.equal(day[key], night[key])
+      assert.deepEqual(sceneFor(weather, 'auto'), is_day ? day : night)
+      assert.equal(day.position, 0.5)
+    }
+  }
+})
+
+test('manual modes work before weather loads', () => {
+  assert.equal(isNight('dark'), true)
+  assert.equal(isNight('light'), false)
+  assert.equal(isNight('auto'), false)
 })
 
 test('local daylight controls dawn, noon and sunset, even with missing polar events', () => {

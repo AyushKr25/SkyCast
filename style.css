@@ -57,7 +57,7 @@ button, input, select, a {
   min-width: 0;
 }
 button, a, select { cursor: pointer; touch-action: manipulation }
-button, a, select, [role="option"] { transition: background-color .16s, color .16s, border-color .16s }
+:is(button, a, select, [role="option"]):hover { transition: background-color .16s }
 button, a, small { display: inline-flex; align-items: center; gap: 8px }
 button { justify-content: center }
 button:disabled { opacity: .38; cursor: default }
@@ -83,6 +83,9 @@ nav a[aria-current]::after { content: ""; position: absolute; inset: auto 0 -1px
 .square { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 8px; flex: none; color: var(--sub) }
 .square:not(:disabled):hover { background: var(--soft); color: var(--ink) }
 .toolbar > .square .icon { width: 21px; height: 21px }
+#modeSwitch { width: 40px; height: 40px; background: var(--soft); color: var(--accent); border-radius: 10px }
+#modeSwitch:hover { background: var(--tint) }
+.dark #modeSwitch { color: #f4cd85 }
 .search { position: relative; display: flex; align-items: center; color: var(--quiet); padding: 0 4px 0 12px; gap: 8px; height: 40px; width: clamp(192px, 20vw, 300px); border: 1px solid var(--line); background: var(--bg); border-radius: 10px; min-width: 0 }
 .search:focus-within { border-color: var(--curve); background: var(--surface) }
 #query { width: 100%; outline: none; color: var(--ink); font-size: 14px }
@@ -91,7 +94,7 @@ nav a[aria-current]::after { content: ""; position: absolute; inset: auto 0 -1px
 #results { position: absolute; z-index: 4; inset: calc(100% + 8px) 0 auto auto; width: max(100%, 300px); max-height: min(440px, 60dvh); overflow: auto; background: var(--surface); padding: 8px; border-radius: 12px; border: 1px solid var(--line); box-shadow: 0 12px 32px #162c301a }
 [role="option"] { display: grid; padding: 8px 12px; border-radius: 8px; cursor: pointer; color: var(--ink) }
 [role="option"]:is(:hover, [aria-selected="true"]) { background: var(--tint) }
-.switch { display: flex; background: var(--soft); padding: 4px; border-radius: 10px }
+.switch { display: flex; flex: none; background: var(--soft); padding: 4px; border-radius: 10px }
 .switch button { height: 32px; padding: 0 12px; border-radius: 6px; color: var(--sub); font-size: 14px; font-weight: 500 }
 .quick button { padding: 0; width: 36px }
 .switch button[aria-pressed="true"] { background: var(--surface); color: var(--accent); box-shadow: 0 1px 3px #142e3024; font-weight: 600 }
@@ -242,9 +245,9 @@ footer a { color: var(--accent) }
   .toolbar { flex-wrap: wrap; padding-top: 12px; height: auto }
   .brand { font-size: 20px; gap: 4px }
   .brand img { width: 28px; height: 28px }
-  .search { position: static; width: min(48%, 244px) }
+  .search { position: static; flex: 1; max-width: 244px }
   .toolbar:focus-within:has(#query:focus) .brand { display: none }
-  .toolbar:focus-within:has(#query:focus) .search { flex: 1 }
+  .toolbar:has(#query:focus) .search { max-width: none }
   #query { font-size: 16px }
   #results { inset: 60px 16px auto; width: auto }
   .quick { display: none }
@@ -269,7 +272,7 @@ footer a { color: var(--accent) }
   #metrics > :nth-child(n+3) { border-top: 1px solid var(--line) }
   #airPreview { grid-column: span 2 }
   #airPreview .metric, #airPreview .metric > div { display: flex; align-items: center; gap: 12px }
-  #airPreview .metric { padding-right: 40px }
+  #airPreview .metric { flex-wrap: wrap; row-gap: 4px; padding-right: 40px }
   #airPreview > div > .icon { display: block; inset: 50% 16px auto auto; transform: translateY(-50%) }
   h2, h1 { font-size: 18px }
   .heading { gap: 8px; flex-wrap: wrap }
@@ -289,14 +292,24 @@ footer a { color: var(--accent) }
   .setting button { min-height: 36px }
   footer { padding-bottom: calc(88px + env(safe-area-inset-bottom)); gap: 8px }
 }
+@media (max-width: 400px) {
+  .search { gap: 4px; padding-left: 8px }
+}
 @media (max-width: 380px) {
   :root { --edge: 12px }
   .reading, .metric { padding-inline: 16px }
   .toolbar { gap: 4px }
   nav a { font-size: 12px }
-  .search { gap: 4px; padding-left: 8px }
+  .search > .icon { display: none }
+  .setting .switch button { padding-inline: 8px; gap: 4px }
+  #airPreview .metric, #airPreview .metric > div { column-gap: 8px }
+  #airPreview .metric > div { white-space: nowrap }
   .daily .summary { gap: 4px }
   .chart-key { flex-wrap: wrap }
+}
+@media (max-width: 350px) {
+  .brand img { display: none }
+  #date { font-size: 13px }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important }

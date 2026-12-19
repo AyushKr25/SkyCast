@@ -8,12 +8,12 @@ SkyCast shows the weather for a city, the next 24 hours and a seven-day outlook.
 
 Search for a city or use the location button in the search field. On first visit SkyCast opens New Delhi. It remembers the last successful location, temperature units and appearance in this browser. Choosing the location button shares coordinates with the weather, air quality and reverse geocoding providers. Opening Maps loads OpenStreetMap for the selected coordinates.
 
-- **Overview** shows the latest estimate, local model timestamp, daily high and low, wind, humidity, visibility, UV and US AQI. The illustrated landscape reflects the weather and time of day. It is not a depiction of local terrain.
+- **Overview** shows the latest estimate, local model timestamp, daily high and low, wind, humidity, visibility, UV and US AQI. The illustration reflects the current weather and uses stylized terrain.
 - **Forecast** shows hourly temperature, humidity, visibility or wind, with the chance of precipitation for the hour ending at each forecast time. Daily details include peak hourly probability, total precipitation and maximum wind.
 - **Maps** shows the selected point, local time zone, UTC offset and weather model elevation.
 - **Air quality** reports the US and European indices and six pollutant concentrations. [AirNow](https://www.airnow.gov/aqi/aqi-basics/) explains the US categories.
 - **Alerts** lists conditions flagged by SkyCast's own thresholds. Consult local weather services for official warnings.
-- **Settings** switches units and appearance. Auto follows daylight in the selected city.
+- **Appearance** uses the selected city's daylight by default. Use the moon or sun beside Settings to switch the interface and illustration between Night and Day. Choose **Settings → Appearance → Auto** to follow local daylight again. Hourly weather icons and times always reflect the forecast.
 
 ## Data and limitations
 

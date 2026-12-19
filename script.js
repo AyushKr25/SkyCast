@@ -2,7 +2,7 @@ import {
   DEFAULT_PLACE, validPlace, dataURL, forecast, condition, units, advisories,
   uvLevel, airLevel, direction, daylight, moon, fixed, percent, valid, missing
 } from './weather.js'
-import { paint } from './scene.js'
+import { isNight, paint } from './scene.js'
 
 const $ = id => document.getElementById(id)
 const all = selector => document.querySelectorAll(selector)
@@ -34,13 +34,29 @@ let u = units(unit)
 let place, weather, air, checked, failed, page, airPending
 let request, requestId = 0, locating = false, lastAttempt = 0
 const chart = $('chart')
+const modeSwitch = $('modeSwitch')
+
+function paintLandscape() {
+  if (weather && page === 'home') paint($('land'), weather, theme)
+}
 
 function applySettings() {
-  const dark = theme === 'dark' || (theme === 'auto' && weather?.now.is_day === 0)
+  const dark = isNight(theme, weather?.now)
   document.documentElement.classList.toggle('dark', dark)
+  $('hero').classList.toggle('night', dark)
+  modeSwitch.innerHTML = icon(dark ? 'sun' : 'moon')
+  modeSwitch.title = dark ? 'Switch to day mode' : 'Switch to night mode'
+  modeSwitch.setAttribute('aria-label', modeSwitch.title)
   document.querySelector('meta[name="theme-color"]').content = dark ? '#141d20' : '#f5f6f3'
   all('[data-theme]').forEach(b => b.setAttribute('aria-pressed', b.dataset.theme === theme))
   all('[data-unit]').forEach(b => b.setAttribute('aria-pressed', b.dataset.unit === unit))
+}
+
+function setTheme(value) {
+  theme = value
+  save('Theme', theme)
+  applySettings()
+  paintLandscape()
 }
 
 function route() {
@@ -59,7 +75,7 @@ function route() {
   $('detailsLink').hidden = page === 'forecast'
   $('outlook').classList.toggle('full', page === 'forecast')
   if (weather && page === 'maps') renderMap()
-  if (weather && page === 'home') paint($('land'), weather)
+  paintLandscape()
   window.scrollTo(0, 0)
 }
 
@@ -107,7 +123,6 @@ function renderCurrent() {
   $('feels').textContent = 'Feels like ' + u.temp(now.apparent_temperature)
   $('range').innerHTML = `<span>${icon('arrow-up')}High <b>${u.temp(today.temperature_2m_max)}</b></span>
     <span>${icon('arrow-down')}Low <b>${u.temp(today.temperature_2m_min)}</b></span>`
-  $('hero').classList.toggle('night', now.is_day === 0)
   const compass = valid(now.wind_direction_10m) && now.wind_speed_10m > 0
     ? `<span class="compass" title="Wind from ${direction(now.wind_direction_10m)}"><span style="transform:rotate(${now.wind_direction_10m}deg)"></span></span>` : ''
   const wind = now.wind_speed_10m === 0 ? 'Calm' : direction(now.wind_direction_10m)
@@ -288,7 +303,7 @@ function render(reset = false) {
   renderAir()
   renderChart(reset)
   renderWeek()
-  if (page === 'home') paint($('land'), weather)
+  paintLandscape()
   if (page === 'maps') renderMap()
   freshness()
 }
@@ -483,12 +498,9 @@ document.addEventListener('click', event => {
     save('Unit', unit)
     render()
   }
-  if (choice?.dataset.theme) {
-    theme = choice.dataset.theme
-    save('Theme', theme)
-    applySettings()
-  }
+  if (choice?.dataset.theme) setTheme(choice.dataset.theme)
 })
+modeSwitch.onclick = () => setTheme(isNight(theme, weather?.now) ? 'light' : 'dark')
 $('locate').onclick = locate
 $('retry').onclick = () => load(failed)
 $('dismiss').onclick = () => { $('message').hidden = true }
@@ -498,9 +510,7 @@ for (const [button, step] of [['prior', -1], ['next', 1]]) {
   $(button).onclick = () => chart.scrollBy({ left: step * chart.clientWidth, behavior:
     matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
 }
-new ResizeObserver(() => {
-  if (weather && page === 'home') paint($('land'), weather)
-}).observe($('hero'))
+new ResizeObserver(paintLandscape).observe($('hero'))
 new ResizeObserver(sizeChart).observe(chart)
 window.addEventListener('hashchange', () => {
   route()

@@ -6,6 +6,12 @@
   <meta name="theme-color" content="#f5f6f3">
   <meta name="description" content="Check local weather, an hourly forecast, the next seven days and air quality for your city.">
   <title>SkyCast · Weather and air quality</title>
+  <script>
+    // Restore manual night mode before the first paint, even on slow connections.
+    try {
+      if (localStorage.getItem('skycastTheme') === 'dark') document.documentElement.classList.add('dark')
+    } catch { /* Storage is optional. */ }
+  </script>
   <link rel="icon" href="assets/skycast.svg">
   <link rel="preload" href="assets/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preconnect" href="https://api.open-meteo.com">
@@ -33,6 +39,9 @@
       <div class="switch quick" role="group" aria-label="Temperature unit">
         <button data-unit="C">°C</button><button data-unit="F">°F</button>
       </div>
+      <button class="square" id="modeSwitch" type="button" aria-label="Switch to night mode" title="Switch to night mode">
+        <i data-icon="moon"></i>
+      </button>
       <a class="square" href="#settings" title="Settings" aria-label="Settings"><i data-icon="settings"></i></a>
     </div>
   </header>
@@ -113,9 +122,11 @@
         </div>
       </div>
       <div class="setting">
-        <div><h3>Appearance</h3><p>Auto follows daylight at your selected location</p></div>
+        <div><h3>Appearance</h3><p>Auto follows daylight in your selected city. Day and Night set the lighting for the app and landscape.</p></div>
         <div class="switch" role="group" aria-label="Appearance">
-          <button data-theme="auto">Auto</button><button data-theme="light">Light</button><button data-theme="dark">Dark</button>
+          <button data-theme="auto">Auto</button>
+          <button data-theme="light"><i data-icon="sun"></i>Day</button>
+          <button data-theme="dark"><i data-icon="moon"></i>Night</button>
         </div>
       </div>
       <div class="setting">

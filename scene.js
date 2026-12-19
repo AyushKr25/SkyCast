@@ -30,14 +30,18 @@ const landscapes = {
   snow: 'alpine', sleet: 'alpine', unknown: 'valley'
 }
 
-// Only the selected place's current reading drives the scene. A daily maximum
-// or the chance of rain later in the day shouldn't turn a clear morning grey.
-export function sceneFor({ now, days }) {
+export function isNight(theme, now) {
+  return theme === 'dark' || (theme === 'auto' && now?.is_day === 0)
+}
+
+// Appearance only changes the lighting. The current reading sets the weather.
+export function sceneFor({ now, days }, theme = 'auto') {
   const { kind } = condition(now.weather_code)
   const landscape = landscapes[kind]
-  const position = daylight(now, days[0]) ?? 0.5
+  const day = !isNight(theme, now)
+  // After sunset a manual Day view needs a visible sun above the horizon.
+  const position = day && now.is_day === 0 ? 0.5 : daylight(now, days[0]) ?? 0.5
   const dusk = position < 0.13 || position > 0.87
-  const day = now.is_day !== 0
   const daytimeColors = {
     lookout: dusk ? 'dusk' : 'day', meadow: dusk ? 'dusk' : 'field', valley: 'grey',
     bridge: 'fog', coast: kind === 'storm' ? 'storm' : 'coast', alpine: 'snow'
@@ -50,9 +54,9 @@ export function sceneFor({ now, days }) {
   return { kind, landscape, position, day, palette, intensity }
 }
 
-export function paint(canvas, weather) {
+export function paint(canvas, weather, theme) {
   const { now } = weather
-  const { kind, landscape, position, day, palette, intensity } = sceneFor(weather)
+  const { kind, landscape, position, day, palette, intensity } = sceneFor(weather, theme)
   const storm = kind === 'storm'
   const snow = kind === 'snow'
   const amount = Math.max(0, Math.min(100, now.cloud_cover ?? (kind === 'clear' ? 0 : 50))) / 100
